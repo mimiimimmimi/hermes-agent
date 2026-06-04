@@ -10829,7 +10829,17 @@ class GatewayRunner:
         # us.  The detached subprocess approach (setsid + bash) doesn't work
         # under systemd (KillMode=mixed kills the cgroup) or Docker (tini
         # exits when the gateway dies, taking the detached helper with it).
-        _under_service = bool(os.environ.get("INVOCATION_ID"))  # systemd sets this
+        _under_systemd = bool(os.environ.get("INVOCATION_ID"))  # systemd sets this
+        # launchd sets XPC_SERVICE_NAME for LaunchAgents/LaunchDaemons.  Treat
+        # the gateway's launchd job as service-managed too; otherwise Telegram
+        # /restart chooses the detached helper path, the current process exits,
+        # and launchd may not reliably relaunch it after a clean stop.
+        _xpc_service_name = os.environ.get("XPC_SERVICE_NAME", "")
+        _under_launchd = sys.platform == "darwin" and (
+            _xpc_service_name == "ai.hermes.gateway"
+            or _xpc_service_name.endswith(".hermes.gateway")
+        )
+        _under_service = _under_systemd or _under_launchd
         _in_container = os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
         if _under_service or _in_container:
             self.request_restart(detached=False, via_service=True)
