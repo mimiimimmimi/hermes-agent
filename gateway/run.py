@@ -7095,6 +7095,9 @@ class GatewayRunner:
             Platform.TELEGRAM: "TELEGRAM_GROUP_ALLOWED_CHATS",
             Platform.QQBOT: "QQ_GROUP_ALLOWED_USERS",
         }
+        platform_scoped_user_chat_env_map = {
+            Platform.TELEGRAM: "TELEGRAM_SCOPED_ALLOWED_USERS",
+        }
         platform_allow_all_map = {
             Platform.TELEGRAM: "TELEGRAM_ALLOW_ALL_USERS",
             Platform.DISCORD: "DISCORD_ALLOW_ALL_USERS",
@@ -7150,6 +7153,7 @@ class GatewayRunner:
 
         # Check platform-specific and global allowlists
         platform_allowlist = os.getenv(platform_env_map.get(source.platform, ""), "").strip()
+        scoped_user_chat_allowlist = os.getenv(platform_scoped_user_chat_env_map.get(source.platform, ""), "").strip()
         group_user_allowlist = ""
         group_chat_allowlist = ""
         if source.chat_type in {"group", "forum"}:
@@ -7157,7 +7161,7 @@ class GatewayRunner:
             group_chat_allowlist = os.getenv(platform_group_chat_env_map.get(source.platform, ""), "").strip()
         global_allowlist = os.getenv("GATEWAY_ALLOWED_USERS", "").strip()
 
-        if not platform_allowlist and not group_user_allowlist and not group_chat_allowlist and not global_allowlist:
+        if not platform_allowlist and not scoped_user_chat_allowlist and not group_user_allowlist and not group_chat_allowlist and not global_allowlist:
             # No env allowlists configured. Adapters that own their own
             # config-driven access policy (dm_policy / group_policy /
             # allow_from / group_allow_from) already gated this message at
@@ -7182,6 +7186,23 @@ class GatewayRunner:
                     return True
             # No allowlists configured -- check global allow-all flag
             return os.getenv("GATEWAY_ALLOW_ALL_USERS", "").lower() in {"true", "1", "yes"}
+
+        # Telegram can optionally authorize exact user:chat pairs for scoped
+        # collaborator access, e.g. "8605898937:-5197413601". This grants the
+        # named sender access only inside the named group/forum chat; it does
+        # not imply DM access or access to other groups.
+        if scoped_user_chat_allowlist and source.chat_id:
+            scoped_pairs = {
+                entry.strip()
+                for entry in scoped_user_chat_allowlist.split(",")
+                if entry.strip()
+            }
+            scoped_check_ids = {user_id}
+            if "@" in user_id:
+                scoped_check_ids.add(user_id.split("@")[0])
+            for scoped_user_id in scoped_check_ids:
+                if f"{scoped_user_id}:{source.chat_id}" in scoped_pairs:
+                    return True
 
         # Telegram can optionally authorize group traffic by chat ID.
         # Keep this separate from TELEGRAM_GROUP_ALLOWED_USERS, which gates
